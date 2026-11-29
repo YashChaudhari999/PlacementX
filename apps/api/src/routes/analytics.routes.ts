@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import explorerRoutes from './explorer.routes';
 import {
   getPlacementOverview,
   getPlacementHealthScore,
@@ -34,6 +35,7 @@ const router = Router();
 // Current analytics aggregate the full institution. Keep them restricted until
 // every query supports a trusted department scope.
 router.use(protect, authorize('SUPER_ADMIN'));
+router.use('/explorer', explorerRoutes);
 
 // ── Core Analytics ────────────────────────────────────────
 router.get('/workspace/:panel', async (req, res, next) => {

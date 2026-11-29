@@ -55,10 +55,22 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
  console.warn('Socket connection error:', err.message);
  });
 
- // Every successful API mutation emits this signal. Refetch through React
- // Query so every screen stays consistent without duplicating domain logic.
- newSocket.on('data:changed', () => {
- queryClient.invalidateQueries();
+ let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+ let refreshAnalytics = false;
+ newSocket.on('data:changed', (event?: {path?: string}) => {
+   const path = event?.path;
+   if (path?.startsWith('/api/admin/analytics/explorer/preferences')) return;
+   refreshAnalytics ||= !path || /^\/api\/(?:hr|student|admin)(?:\/|$)/.test(path)
+     && !/\/(?:notifications|calendar)(?:\/|$)/.test(path);
+   clearTimeout(refreshTimer);
+   refreshTimer = setTimeout(() => {
+     const includeExplorer = refreshAnalytics;
+     refreshAnalytics = false;
+     void queryClient.invalidateQueries({
+       predicate: (query) => includeExplorer ||
+         query.queryKey[0] !== 'analytics' || query.queryKey[1] !== 'explorer',
+     });
+   }, 250);
  });
 
  // Global listener for new notifications to trigger toast
@@ -91,6 +103,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
  setSocket(newSocket);
 
  return () => {
+ clearTimeout(refreshTimer);
  newSocket.disconnect();
  setSocket(null);
  setIsConnected(false);

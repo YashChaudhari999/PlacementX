@@ -9,7 +9,9 @@ const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
  * realtime synchronisation automatically.
  */
 export const emitRealtimeChanges = (req: Request, res: Response, next: NextFunction): void => {
-  if (!MUTATING_METHODS.has(req.method)) {
+  const path = req.originalUrl.split('?')[0];
+  const explorerRead = req.method === 'POST' && /^\/api\/admin\/analytics\/explorer\/(query|statistics)\/?$/.test(path);
+  if (!MUTATING_METHODS.has(req.method) || explorerRead) {
     next();
     return;
   }
@@ -17,7 +19,6 @@ export const emitRealtimeChanges = (req: Request, res: Response, next: NextFunct
   res.once('finish', () => {
     if (res.statusCode < 200 || res.statusCode >= 400) return;
 
-    const path = req.originalUrl.split('?')[0];
     const resource = path.split('/').filter(Boolean)[1] || 'unknown';
     emitDataChanged({ method: req.method, resource, path });
   });
