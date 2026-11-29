@@ -40,7 +40,7 @@ export const getSettings = async () => {
       return JSON.parse(cachedSettings);
     }
 
-    const settings = await prisma.systemSetting.findMany();
+    const settings = await prisma.systemSetting.findMany({ where: { category: { not: 'ANALYTICS_PRIVATE' } } });
     
     const settingsMap: Record<string, any> = {};
     settings.forEach((setting: any) => {
@@ -74,6 +74,7 @@ export const updateSettings = async (updates: Record<string, any>, userId: strin
   const currentSettings = await getSettings();
   
   for (const [key, value] of Object.entries(updates)) {
+    if (key.startsWith('analytics_workspace:')) continue;
     const oldValue = currentSettings[key];
     
     // Determine category based on prefix/grouping or just default to GENERAL
