@@ -14,6 +14,7 @@ jest.mock('../src/services/drive-publication.service', () => ({
   dispatchDrivePublication: jest.fn(),
   recordDrivePublication: jest.fn(),
 }));
+jest.mock('../src/services/student-document.service', () => ({ signDocuments: jest.fn() }));
 jest.mock('../src/services/eligibility.service', () => ({
   checkEligibility: checkEligibilityMock,
 }));
