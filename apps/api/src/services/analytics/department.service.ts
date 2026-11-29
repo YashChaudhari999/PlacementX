@@ -1,5 +1,5 @@
 import { AnalyticsFilterInput } from '../../schemas/analytics.schema';
-import { prisma, buildImportedStudentWhere } from './analytics.service';
+import { register, rate, computeMedian } from './workspace.service';
 import { INSIGHT_THRESHOLDS } from './analytics.constants';
 
 export interface DepartmentStats {
@@ -38,112 +38,62 @@ export interface DepartmentResponse {
   risks: DepartmentRisk[];
 }
 
-async function getDeptStats(year: string, dept: string) {
-  const where = { academicYear: year, department: dept };
-  const [total, eligible, placed, salaries, allSalaries] = await Promise.all([
-    prisma.importedStudent.count({ where }),
-    prisma.importedStudent.count({ where: { ...where, activeBacklogs: 0 } }),
-    prisma.importedStudent.count({ where: { ...where, placementStatus: 'Placed' } }),
-    prisma.importedStudent.aggregate({
-      where: { ...where, placementStatus: 'Placed', fixedSalaryLpa: { not: null } },
-      _avg: { fixedSalaryLpa: true },
-      _max: { fixedSalaryLpa: true },
-    }),
-    prisma.importedStudent.findMany({
-      where: { ...where, placementStatus: 'Placed', fixedSalaryLpa: { not: null } },
-      select: { fixedSalaryLpa: true },
-      orderBy: { fixedSalaryLpa: 'asc' },
-    }),
-  ]);
-
-  const participating = await prisma.importedStudent.count({
-    where: { ...where, applicationStatus: { not: null } },
-  });
-
-  const sorted = allSalaries.map(s => s.fixedSalaryLpa as number);
-  const mid = Math.floor(sorted.length / 2);
-  const median = sorted.length > 0
-    ? sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid]
-    : 0;
-
-  return {
-    total,
-    eligible,
-    placed,
-    placementRate: total > 0 ? parseFloat(((placed / total) * 100).toFixed(2)) : 0,
-    averagePackage: salaries._avg.fixedSalaryLpa ? parseFloat(salaries._avg.fixedSalaryLpa.toFixed(2)) : 0,
-    medianPackage: parseFloat(median.toFixed(2)),
-    highestPackage: salaries._max.fixedSalaryLpa || 0,
-    applicationRate: eligible > 0 ? parseFloat(((participating / eligible) * 100).toFixed(2)) : 0,
-  };
-}
-
-export async function getDepartments(filters: AnalyticsFilterInput): Promise<DepartmentResponse> {
-  const currentYear = filters.academicYear || '2026/2027';
-  const previousYear = filters.compareWith || '2025/2026';
-
-  const where = buildImportedStudentWhere(filters);
-  delete (where as any).academicYear; // we iterate by year
-
-  // Get all departments
-  const depts = await prisma.importedStudent.groupBy({
-    by: ['department'],
-    where: currentYear === 'All Years' ? {} : { academicYear: currentYear },
-  });
-
-  // Calculate institution-wide stats
-  const instWhere = currentYear === 'All Years' ? {} : { academicYear: currentYear };
-  const [instTotal, instPlaced] = await Promise.all([
-    prisma.importedStudent.count({ where: instWhere }),
-    prisma.importedStudent.count({ where: { ...instWhere, placementStatus: 'Placed' } }),
-  ]);
-  const institutionRate = instTotal > 0 ? parseFloat(((instPlaced / instTotal) * 100).toFixed(2)) : 0;
-
-  const departments: DepartmentStats[] = [];
-  const risks: DepartmentRisk[] = [];
-
-  for (const d of depts) {
-    const curr = await getDeptStats(currentYear, d.department);
-    const prev = await getDeptStats(previousYear, d.department);
-
-    const stats: DepartmentStats = {
-      department: d.department,
-      totalStudents: curr.total,
-      eligibleStudents: curr.eligible,
-      placedStudents: curr.placed,
-      placementRate: curr.placementRate,
-      averagePackage: curr.averagePackage,
-      medianPackage: curr.medianPackage,
-      highestPackage: curr.highestPackage,
-      applicationRate: curr.applicationRate,
-      previous: prev.total > 0 ? {
-        totalStudents: prev.total,
-        placedStudents: prev.placed,
-        placementRate: prev.placementRate,
-        averagePackage: prev.averagePackage,
-      } : undefined,
-      placementRateChange: parseFloat((curr.placementRate - prev.placementRate).toFixed(2)),
-      packageChange: parseFloat((curr.averagePackage - prev.averagePackage).toFixed(2)),
-    };
-
-    departments.push(stats);
-
-    // Risk detection
-    const gap = institutionRate - curr.placementRate;
-    if (gap >= INSIGHT_THRESHOLDS.departmentRisk && curr.total >= INSIGHT_THRESHOLDS.minimumSampleSize) {
-      risks.push({
-        department: d.department,
-        placementRate: curr.placementRate,
-        institutionRate,
-        gap: parseFloat(gap.toFixed(1)),
-        affectedStudents: curr.total - curr.placed,
-        description: `${d.department} placement rate is ${gap.toFixed(1)} percentage points below the institutional average.`,
-      });
-    }
+function groups(rows: Awaited<ReturnType<typeof register>>) {
+  const result = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const group = result.get(row.department) ?? [];
+    group.push(row);
+    result.set(row.department, group);
   }
-
-  departments.sort((a, b) => b.placementRate - a.placementRate);
-  risks.sort((a, b) => b.gap - a.gap);
-
+  return [...result].map(([department, group]) => {
+    const placed = group.filter((r) => r.status === 'Placed');
+    const pay = placed
+      .flatMap((r) => (r.band && r.fixedSalaryLpa !== null ? [r.fixedSalaryLpa] : []))
+      .sort((a, b) => a - b);
+    return {
+      department,
+      totalStudents: group.length,
+      placedStudents: placed.length,
+      eligibleStudents: group.filter((r) => r.activeBacklogs === 0).length,
+      placementRate: rate(placed.length, group.length) ?? 0,
+      averagePackage: pay.length ? pay.reduce((a, b) => a + b) / pay.length : 0,
+      medianPackage: computeMedian(pay),
+      highestPackage: pay[pay.length - 1] ?? 0,
+      applicationRate: rate(group.filter((r) => r.applicationStatus).length, group.length) ?? 0,
+    };
+  });
+}
+export async function getDepartments(filters: AnalyticsFilterInput): Promise<DepartmentResponse> {
+  const [rows, prior] = await Promise.all([
+    register(filters),
+    filters.compareWith ? register({ ...filters, academicYear: filters.compareWith }) : [],
+  ]);
+  const previousGroups = new Map(groups(prior).map((r) => [r.department, r]));
+  const institutionRate = rate(rows.filter((r) => r.status === 'Placed').length, rows.length) ?? 0;
+  const departments = groups(rows)
+    .map((d) => {
+      const previous = previousGroups.get(d.department);
+      return {
+        ...d,
+        previous,
+        placementRateChange: previous ? d.placementRate - previous.placementRate : 0,
+        packageChange: previous ? d.averagePackage - previous.averagePackage : 0,
+      };
+    })
+    .sort((a, b) => b.placementRate - a.placementRate);
+  const risks = departments
+    .filter(
+      (d) =>
+        institutionRate - d.placementRate >= INSIGHT_THRESHOLDS.departmentRisk &&
+        d.totalStudents >= INSIGHT_THRESHOLDS.minimumSampleSize
+    )
+    .map((d) => ({
+      department: d.department,
+      placementRate: d.placementRate,
+      institutionRate,
+      gap: institutionRate - d.placementRate,
+      affectedStudents: d.totalStudents - d.placedStudents,
+      description: d.department + ' is below the cohort placement rate.',
+    }));
   return { departments, institutionRate, risks };
 }

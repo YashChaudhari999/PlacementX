@@ -65,11 +65,17 @@ export const Sidebar = ({
  {group.items.map((item) => {
  const Icon = item.icon;
  const isActive = location.pathname.startsWith(item.href);
+ const cohortParams=new URLSearchParams();
+ if(['/admin/dashboard','/admin/analytics'].includes(item.href)){
+   const current=new URLSearchParams(location.search);
+   for(const key of ['year','department']){const value=current.get(key);if(value)cohortParams.set(key,value);}
+ }
+ const destination=cohortParams.size ? item.href+'?'+cohortParams : item.href;
 
  return (
  <Link
  key={item.href}
- to={item.href}
+ to={destination}
  onClick={onItemClick}
  title={isCollapsed ? item.name : undefined}
  className={`group flex items-center px-3 py-2.5 rounded-lg text-sm font-semibold transition-all duration-200 relative ${

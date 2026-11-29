@@ -17,18 +17,14 @@ import {
   prisma,
 } from '../services/analytics/analytics.service';
 
-import { getSetting } from '../services/settings.service';
+import { options } from '../services/analytics/workspace.service';
 
 // ── Helper: parse filters from query ──────────────────────
 async function filtersFromQuery(req: Request) {
   const filters = parseAnalyticsFilters(req.query as Record<string, unknown>);
   if (!filters.academicYear) {
-    const globalAcademicYear = await getSetting('academicYear');
-    if (globalAcademicYear) {
-      filters.academicYear = globalAcademicYear;
-    }
+    filters.academicYear = (await options()).active;
   }
-  // Frontend might still send 'All Years' or similar edge cases, but for this app it usually doesn't send it if there's no dropdown.
   return filters;
 }
 

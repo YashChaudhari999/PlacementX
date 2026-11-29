@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { driveService } from '@/services/drives.service';
 
-export const useDrives = () => {
+export const useDrives = (year?:string) => {
  return useQuery({
- queryKey: ['drives', 'admin'],
- queryFn: driveService.getAllDrives,
+ queryKey: ['drives', 'admin', year],
+ queryFn: ()=>driveService.getAllDrives(year),
  });
 };
 
