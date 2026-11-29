@@ -43,7 +43,7 @@ describe('getDrives', () => {
   });
 
   it('returns only published eligible drives to a student', async () => {
-    const drives = [{ id: 'eligible' }, { id: 'ineligible' }];
+    const drives = [{ id: 'eligible', applications: [] }, { id: 'ineligible', applications: [] }];
     prismaMock.placementDrive.findMany.mockResolvedValue(drives);
     prismaMock.studentProfile.findUnique.mockResolvedValue({ id: 'student-1' });
     checkEligibilityMock
@@ -59,6 +59,6 @@ describe('getDrives', () => {
     expect(prismaMock.placementDrive.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { status: 'PUBLISHED' } })
     );
-    expect(res.json).toHaveBeenCalledWith([{ id: 'eligible' }]);
+    expect(res.json).toHaveBeenCalledWith([{ id: 'eligible', applications: [] }]);
   });
 });

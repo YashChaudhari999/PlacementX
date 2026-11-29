@@ -51,7 +51,7 @@ type ApplicationWindow = {
 
 export const getApplicationWindowError = (
   drive: ApplicationWindow,
-  now = new Date(),
+  now = new Date()
 ): string | null => {
   if (!['PUBLISHED', 'ACTIVE'].includes(drive.status)) {
     return 'This drive is not currently accepting applications';
@@ -88,3 +88,24 @@ export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
 
 export const isApplicationStatus = (value: unknown): value is ApplicationStatus =>
   typeof value === 'string' && APPLICATION_STATUSES.includes(value as ApplicationStatus);
+
+export function driveWindow(
+  drive: ApplicationWindow & { maximumApplicants?: number | null },
+  applicants: number,
+  now = new Date()
+) {
+  const acceptingStatus = ['PUBLISHED', 'ACTIVE'].includes(drive.status);
+  if (acceptingStatus && drive.registrationStart && drive.registrationStart > now)
+    return 'Upcoming';
+  if (
+    !getApplicationWindowError(drive, now) &&
+    (drive.maximumApplicants == null || applicants < drive.maximumApplicants)
+  )
+    return 'Open';
+  if (
+    acceptingStatus ||
+    ['APPLICATIONS_CLOSED', 'COMPLETED', 'IN_PROGRESS', 'CANCELLED'].includes(drive.status)
+  )
+    return 'Closed';
+  return 'Unpublished';
+}

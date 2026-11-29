@@ -1,9 +1,7 @@
 import { AnalyticsFilterInput } from '../../schemas/analytics.schema';
-import {
-  prisma,
-  buildImportedStudentWhere,
-  computeMedian,
-} from './analytics.service';
+import { prisma, computeMedian } from './analytics.service';
+
+import { register, rate } from './workspace.service';
 
 interface OverviewStats {
   totalStudents: number;
@@ -30,47 +28,18 @@ async function fetchOverviewStats(
   filters: AnalyticsFilterInput,
   yearOverride?: string
 ): Promise<OverviewStats> {
-  const where = buildImportedStudentWhere(filters, yearOverride);
-
-  const [totalStudents, eligibleStudents, placedStudents, salaryAgg, salaries] =
-    await Promise.all([
-      prisma.importedStudent.count({ where }),
-      prisma.importedStudent.count({ where: { ...where, activeBacklogs: 0 } }),
-      prisma.importedStudent.count({
-        where: { ...where, placementStatus: 'Placed' },
-      }),
-      prisma.importedStudent.aggregate({
-        where: {
-          ...where,
-          placementStatus: 'Placed',
-          fixedSalaryLpa: { not: null },
-        },
-        _avg: { fixedSalaryLpa: true },
-        _max: { fixedSalaryLpa: true },
-      }),
-      prisma.importedStudent.findMany({
-        where: {
-          ...where,
-          placementStatus: 'Placed',
-          fixedSalaryLpa: { not: null },
-        },
-        select: { fixedSalaryLpa: true },
-        orderBy: { fixedSalaryLpa: 'asc' },
-      }),
-    ]);
-
-  // Median package
-  const sortedSalaries = salaries
-    .map(s => s.fixedSalaryLpa as number)
-    .filter(v => v != null);
-  const medianPackage =
-    sortedSalaries.length > 0
-      ? parseFloat(computeMedian(sortedSalaries).toFixed(2))
-      : null;
+  const rows = await register({ ...filters, academicYear: yearOverride ?? filters.academicYear });
+  const totalStudents = rows.length;
+  const eligibleStudents = rows.filter((r) => r.activeBacklogs === 0).length;
+  const placed = rows.filter((r) => r.status === 'Placed');
+  const placedStudents = placed.length;
+  const pay = placed
+    .flatMap((r) => (r.band && r.fixedSalaryLpa !== null ? [r.fixedSalaryLpa] : []))
+    .sort((a, b) => a - b);
+  const medianPackage = pay.length ? computeMedian(pay) : null;
 
   // Live drive data
-  const driveYear =
-    yearOverride ?? filters.academicYear ?? undefined;
+  const driveYear = yearOverride ?? filters.academicYear ?? undefined;
   const driveWhere: Record<string, unknown> = {};
   if (driveYear && driveYear !== 'All Years') {
     driveWhere.academicYear = driveYear;
@@ -86,22 +55,24 @@ async function fetchOverviewStats(
     }),
     prisma.driveApplication.count({
       where: {
-        status: 'OFFERED',
+        OR: [
+          { status: { in: ['OFFERED', 'ACCEPTED'] } },
+          { offerLetter: { offerLetterUrl: { not: null } } },
+          { offerLetter: { acceptedAt: { not: null } } },
+          { offerLetter: { confirmedAt: { not: null } } },
+        ],
+        student:
+          filters.department && filters.department !== 'All Departments'
+            ? { branch: filters.department }
+            : undefined,
         drive: driveWhere,
       },
     }),
   ]);
 
-  const unplacedStudents = totalStudents - placedStudents;
-  const placementRate =
-    eligibleStudents > 0
-      ? parseFloat(((placedStudents / eligibleStudents) * 100).toFixed(2))
-      : 0;
-  const overallPlacementRate =
-    totalStudents > 0
-      ? parseFloat(((placedStudents / totalStudents) * 100).toFixed(2))
-      : 0;
-
+  const unplacedStudents = rows.filter((r) => r.status === 'Seeking').length;
+  const placementRate = rate(placedStudents, totalStudents) ?? 0;
+  const overallPlacementRate = placementRate;
   return {
     totalStudents,
     eligibleStudents,
@@ -111,12 +82,10 @@ async function fetchOverviewStats(
     overallPlacementRate,
     activeDrives,
     participatingCompanies: companyGroups.length,
-    totalOffers: offerCount || placedStudents,
-    averagePackage: salaryAgg._avg.fixedSalaryLpa
-      ? parseFloat(salaryAgg._avg.fixedSalaryLpa.toFixed(2))
-      : null,
+    totalOffers: offerCount,
+    averagePackage: pay.length ? pay.reduce((a, b) => a + b, 0) / pay.length : null,
     medianPackage,
-    highestPackage: salaryAgg._max.fixedSalaryLpa ?? null,
+    highestPackage: pay[pay.length - 1] ?? null,
     recruiterRetentionRate: null, // computed separately if compareWith present
   };
 }
@@ -149,24 +118,25 @@ async function computeRecruiterRetention(
 
   if (previousCompanies.length === 0) return null;
 
-  const prevNames = new Set(previousCompanies.map(c => c.companyName));
-  const returning = currentCompanies.filter(c => prevNames.has(c.companyName));
+  const prevNames = new Set(previousCompanies.map((c) => c.companyName));
+  const returning = currentCompanies.filter((c) => prevNames.has(c.companyName));
 
-  return parseFloat(
-    ((returning.length / previousCompanies.length) * 100).toFixed(1)
-  );
+  return parseFloat(((returning.length / previousCompanies.length) * 100).toFixed(1));
 }
 
-export async function getOverview(
-  filters: AnalyticsFilterInput
-): Promise<OverviewResponse> {
+export async function getOverview(filters: AnalyticsFilterInput): Promise<OverviewResponse> {
   const current = await fetchOverviewStats(filters);
 
   let previous: OverviewStats | null = null;
-  if (filters.compareWith && filters.academicYear !== 'All Years' && filters.compareWith !== 'All Years') {
+  if (
+    filters.academicYear &&
+    filters.compareWith &&
+    filters.academicYear !== 'All Years' &&
+    filters.compareWith !== 'All Years'
+  ) {
     previous = await fetchOverviewStats(filters, filters.compareWith);
     // Compute recruiter retention
-    const currentYear = filters.academicYear || '2026/2027';
+    const currentYear = filters.academicYear;
     current.recruiterRetentionRate = await computeRecruiterRetention(
       currentYear,
       filters.compareWith

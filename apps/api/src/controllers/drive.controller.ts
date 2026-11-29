@@ -1,3 +1,4 @@
+import { driveWindow } from '../domain/placement.rules';
 import prisma from '../utils/prisma';
 import { Request, Response } from 'express';
 import { signDocuments } from '../services/student-document.service';
@@ -235,7 +236,7 @@ export const getDrives = async (req: any, res: any) => {
         .map(({ drive }) => drive);
     }
 
-    return res.status(200).json(drives);
+    return res.status(200).json(isStudent ? drives : drives.map(d=>({...d,window:driveWindow(d,d.applications.length)})));
   } catch (error: any) {
     console.error('Get drives error:', error);
     return res.status(500).json({ message: 'Internal server error', error: error.message });

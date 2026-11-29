@@ -78,7 +78,7 @@ export function buildDriveApplicationWhere(filters: AnalyticsFilterInput) {
     driveWhere.placementSeason = filters.placementSeason;
   }
   if (filters.department && filters.department !== 'All Departments') {
-    driveWhere.department = filters.department;
+    where.student = { branch: filters.department };
   }
 
   if (Object.keys(driveWhere).length > 0) {

@@ -1,10 +1,10 @@
 import { Router } from 'express';
-import { 
+import {
   getPlacementOverview,
   getPlacementHealthScore,
-  getPlacementDepartments, 
-  getPlacementYearComparison, 
-  getPlacementPackages, 
+  getPlacementDepartments,
+  getPlacementYearComparison,
+  getPlacementPackages,
   getPlacementCompanies,
   getPlacementFunnel,
   getPlacementIntelligence,
@@ -16,9 +16,19 @@ import {
   getFilterOptions,
 } from '../controllers/analytics.controller';
 
-
 import { protect, authorize } from '../middlewares/auth.middleware';
 
+import {
+  options,
+  register,
+  operations,
+  applications,
+  SALARY_BANDS,
+  cohortDefinition,
+  progress,
+  pendingProfiles,
+} from '../services/analytics/workspace.service';
+import { parseAnalyticsFilters } from '../schemas/analytics.schema';
 const router = Router();
 
 // Current analytics aggregate the full institution. Keep them restricted until
@@ -26,6 +36,34 @@ const router = Router();
 router.use(protect, authorize('SUPER_ADMIN'));
 
 // ── Core Analytics ────────────────────────────────────────
+router.get('/workspace/:panel', async (req, res, next) => {
+  try {
+    if (req.params.panel === 'options') return res.json(await options());
+    const filters = parseAnalyticsFilters(req.query);
+    if (!filters.academicYear) filters.academicYear = (await options()).active;
+    switch (req.params.panel) {
+      case 'register':
+        return res.json({
+          rows: await register(filters),
+          definition: cohortDefinition,
+          bands: SALARY_BANDS.map((b) => b.label),
+        });
+      case 'profiles':
+        return res.json(await pendingProfiles(filters));
+      case 'operations':
+        return res.json(await operations(filters));
+      case 'applications':
+        return res.json(await applications(filters));
+      case 'progress':
+        return res.json(await progress(filters));
+      default:
+        return res.sendStatus(404);
+    }
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get('/placement/overview', getPlacementOverview);
 router.get('/placement/health-score', getPlacementHealthScore);
 router.get('/placement/year-comparison', getPlacementYearComparison);

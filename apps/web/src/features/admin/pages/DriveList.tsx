@@ -10,7 +10,7 @@ import {
  Briefcase01Icon,
  Link01Icon,
 } from 'hugeicons-react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Button, Input, Card } from '@/components/ui';
 import { useDrives } from '@/hooks/queries/useDrives';
 import { ListSkeleton } from '@/components/common/Skeletons';
@@ -27,17 +27,20 @@ interface Drive {
  jobRole: string;
  employmentType: string;
  fixedSalary?: number;
+ window:string;
  status: string;
  registrationEnd?: string;
  applications?: any[];
 }
 
 export default function DriveList() {
- const { data: drives = [], isPending, error, refetch } = useDrives();
+ const [params,setParams]=useSearchParams();
+ const { data: drives = [], isPending, error, refetch } = useDrives(params.get('year')||undefined);
  const [isHrModalOpen, setIsHrModalOpen] = useState(false);
  const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
  const [searchQuery, setSearchQuery] = useState('');
- const [statusFilter, setStatusFilter] = useState('');
+ const statusFilter=params.get('window')||'';
+ const setStatusFilter=(value:string)=>{params.set('window',value);setParams(params)};
 
  // Close menu when clicking outside
  useEffect(() => {
@@ -128,38 +131,9 @@ export default function DriveList() {
  const filteredDrives = drives.filter((drive: Drive) => {
  const matchesSearch =
  drive.company.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
- drive.jobRole.toLowerCase().includes(searchQuery.toLowerCase());
+ (drive.jobRole||'').toLowerCase().includes(searchQuery.toLowerCase());
 
- const now = new Date();
- const regStart = (drive as any).registrationStart
- ? new Date((drive as any).registrationStart)
- : null;
- const regEnd = (drive as any).registrationEnd
- ? new Date((drive as any).registrationEnd)
- : null;
-
- const isUpcoming = regStart ? regStart > now : false;
- const isClosed = (regEnd ? regEnd < now : false) || drive.status === 'COMPLETED';
- const isOpen = drive.status === 'PUBLISHED' && !isUpcoming && !isClosed;
-
- const matchesStatus = () => {
- if (statusFilter === '') return true;
-
- switch (statusFilter.toLowerCase()) {
- case 'published':
- return drive.status === 'PUBLISHED';
- case 'upcoming':
- return isUpcoming && drive.status === 'PUBLISHED';
- case 'open':
- return isOpen;
- case 'closed':
- return isClosed;
- default:
- return drive.status.toLowerCase() === statusFilter.toLowerCase();
- }
- };
-
- return matchesSearch && matchesStatus();
+ return matchesSearch && (!statusFilter || (statusFilter==='published' ? drive.status==='PUBLISHED' : drive.window?.toLowerCase()===statusFilter.toLowerCase()));
  });
 
  if (filteredDrives.length === 0) {

@@ -42,24 +42,24 @@ function makeId(): string {
 export async function getInsights(filters: AnalyticsFilterInput): Promise<InsightsResponse> {
   const insights: PlacementInsight[] = [];
   const now = new Date().toISOString();
-  const currentYear = filters.academicYear || '2026/2027';
-  if (currentYear === 'All Years') {
+  const currentYear = filters.academicYear;
+  if (!currentYear || currentYear === 'All Years') {
     return { insights: [], summary: { critical: 0, high: 0, medium: 0, low: 0, positive: 0, opportunity: 0, total: 0 } };
   }
-  const previousYear = filters.compareWith || '2025/2026';
+  const previousYear = filters.compareWith ?? (await prisma.importedStudent.findFirst({where:{academicYear:{lt:currentYear}},orderBy:{academicYear:'desc'},select:{academicYear:true}}))?.academicYear;
   const where = buildImportedStudentWhere(filters);
 
   // ── 1. Placement Rate Change ────────────────────────────
   const [currTotal, currPlaced, prevTotal, prevPlaced] = await Promise.all([
     prisma.importedStudent.count({ where }),
     prisma.importedStudent.count({ where: { ...where, placementStatus: 'Placed' } }),
-    prisma.importedStudent.count({ where: { academicYear: previousYear } }),
-    prisma.importedStudent.count({ where: { academicYear: previousYear, placementStatus: 'Placed' } }),
+    previousYear ? prisma.importedStudent.count({ where: {...where, academicYear: previousYear } }) : 0,
+    previousYear ? prisma.importedStudent.count({ where: {...where, academicYear: previousYear, placementStatus: 'Placed' } }) : 0,
   ]);
 
   const currRate = currTotal > 0 ? (currPlaced / currTotal) * 100 : 0;
   const prevRate = prevTotal > 0 ? (prevPlaced / prevTotal) * 100 : 0;
-  const rateDiff = currRate - prevRate;
+  const rateDiff = currTotal && prevTotal ? currRate - prevRate : 0;
 
   if (rateDiff < -INSIGHT_THRESHOLDS.placementDrop) {
     insights.push({
@@ -146,10 +146,10 @@ export async function getInsights(filters: AnalyticsFilterInput): Promise<Insigh
       by: ['companyName'],
       where: { academicYear: currentYear, companyName: { not: null }, placementStatus: 'Placed' },
     }),
-    prisma.importedStudent.groupBy({
+    previousYear ? prisma.importedStudent.groupBy({
       by: ['companyName'],
-      where: { academicYear: previousYear, companyName: { not: null }, placementStatus: 'Placed' },
-    }),
+      where: {...where, academicYear: previousYear, companyName: { not: null }, placementStatus: 'Placed' },
+    }) : [],
   ]);
 
   if (prevCompanies.length > 0) {

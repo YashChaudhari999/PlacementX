@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom';
 import { useState } from 'react';
 import { usePendingProfiles, useVerifyProfile } from '@/hooks/queries/useAdmin';
 import { Button } from '@/components/ui';
@@ -12,7 +13,9 @@ export default function AdminProfileVerifications() {
  const [selectedProfile, setSelectedProfile] = useState<any>(null);
  const [reason, setReason] = useState('');
 
- const filteredProfiles = profiles.filter(
+ const [params] = useSearchParams();
+ const scopedProfiles = profiles.filter((p:any)=>!params.get('profile') || p.id===params.get('profile'));
+ const filteredProfiles = scopedProfiles.filter(
  (p: any) =>
  p.user?.email?.toLowerCase().includes(searchTerm.toLowerCase()) ||
  p.firstName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
