@@ -4,6 +4,10 @@ import { checkRedisReady } from '../config/redis';
 const router = Router();
 
 router.get('/', (_req, res) => {
+  const revision = process.env.RENDER_GIT_COMMIT;
+  if (revision && /^[0-9a-f]{40}$/i.test(revision)) {
+    res.setHeader('X-PlacementX-Revision', revision);
+  }
   res.status(200).json({ status: 'ok' });
 });
 
